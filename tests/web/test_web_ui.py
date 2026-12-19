@@ -679,3 +679,13 @@ def test_ui_actions_are_logged_as_signals_without_secrets(env, caplog):
         assert f"event={ev}" in joined, ev
     assert "result=success" in joined and "result=failure" in joined and "minutes=45" in joined
     assert PW not in joined and csrf not in joined and ck not in joined and "nope-nope" not in joined
+def test_local_feed_disabled_is_shown_as_disabled_not_as_fault(env):
+    s, core, _, _ = env
+    ck = login(s)
+    core.local_enabled = False
+    orig = core.snapshot
+    core.snapshot = lambda: {**orig(), "local_enabled": core.local_enabled, "local_connected": False}
+    _, _, text = req(s, "GET", "/api/state", cookie=ck)
+    assert json.loads(text)["status"]["local"] == ["", "disabled"]
+    _, _, html = req(s, "GET", "/", cookie=ck)
+    assert "disabled" in html

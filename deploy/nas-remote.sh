@@ -5,7 +5,7 @@
 #   nas-remote.sh login | secret | deploy <tag> <nas-ip> | rollback | status | logs | fetch-logs [hours]
 set -euo pipefail
 
-APP_DIR="/volume1/docker/innr-autooff"
+APP_DIR="${INNR_APP_DIR:-/volume1/docker/innr-autooff}"
 STAGE="$HOME/innr-autooff-staging"
 CONTAINER="innr-autooff"
 APP_UID=10001
@@ -157,6 +157,24 @@ case "${1:-}" in
   logs)
     compose logs --tail 200
     ;;
+  local-feed)
+    # Switch the permanent TLS connection to the bridge on or off (R1.11) and restart the container to apply it.
+    # A restart (not a recreate) is enough: the config file is bind-mounted and read again at container start.
+    MODE="${2:-}"
+    [[ "$MODE" == on || "$MODE" == off ]] || die "usage: nas-remote.sh local-feed on|off"
+    sudo test -f "$APP_DIR/config.toml" || die "no config.toml in $APP_DIR: run 'deploy/deploy-nas.sh deploy <tag>' first"
+    tmp="$(mktemp)"
+    sudo cat "$APP_DIR/config.toml" > "$tmp.in" || die "cannot read $APP_DIR/config.toml"
+    bash "$STAGE/set-local-feed.sh" "$tmp.in" "$MODE" > "$tmp" || { rm -f "$tmp" "$tmp.in"; die "could not change the config"; }
+    sudo cp -p "$APP_DIR/config.toml" "$APP_DIR/config.toml.prev" 2>/dev/null || true
+    sudo tee "$APP_DIR/config.toml" < "$tmp" > /dev/null    # in place: owner and mode of the file stay as they are
+    rm -f "$tmp" "$tmp.in"
+    log "local feed is now: $MODE (previous config kept as config.toml.prev)"
+    sudo "$DOCKER" restart "$CONTAINER" > /dev/null
+    S="$(health_wait)"
+    log "container is: $S"
+    [[ "$S" == "healthy" ]] || die "not healthy yet ($S); see 'deploy/deploy-nas.sh logs'"
+    ;;
   start)
     # Start the service if it is not running (e.g. after Container Manager restarted); no pull, no config change.
     sudo test -f "$APP_DIR/.env" || die "no deployment found in $APP_DIR: run 'deploy/deploy-nas.sh deploy <tag>' first"
@@ -267,6 +285,6 @@ case "${1:-}" in
     log "exported to $OUT: $(wc -l < "$OUT/signals.log") signal, $(wc -l < "$OUT/decisions.log") decision, $(wc -l < "$OUT/ops.log") operational lines"
     ;;
   *)
-    die "usage: nas-remote.sh login <owner>|secret|deploy <tag> <ip> <bridge-ip> <owner>|rollback|status|logs|start|diagnose [hours]|container-log <name> [hours]|fetch-logs [hours]"
+    die "usage: nas-remote.sh login <owner>|secret|deploy <tag> <ip> <bridge-ip> <owner>|rollback|status|logs|start|local-feed on|off|diagnose [hours]|container-log <name> [hours]|fetch-logs [hours]"
     ;;
 esac

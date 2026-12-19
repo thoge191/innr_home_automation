@@ -176,7 +176,7 @@ def plug_view(p: dict) -> dict[str, Any]:
 def status_view(snap: dict) -> dict[str, Any]:
     age = snap.get("reconcile_age")
     return {
-        "local": _conn(snap.get("local_connected")),
+        "local": _conn(snap.get("local_connected")) if snap.get("local_enabled", True) else ["", "disabled"],
         "cloudfeed": _conn(snap.get("cloud_feed_connected")) if snap.get("cloud_feed_enabled") else None,
         "login": _conn(snap.get("cloud_login_ok"), "ok", "failed"),
         "sync": f"last sync: {fmt_duration(age)} ago" if age is not None else "last sync: never",

@@ -17,6 +17,7 @@ Implements `requirements.md`. Requirement ids (R1.1 ...) are referenced inline.
 | D9 | **One multi-arch image** (`linux/arm64`, `linux/amd64`), non-root, read-only filesystem. | R5.6, R7.1. |
 | D10 | **Plugs are discovered, not configured.** The device list from the cloud is the source of truth; new plugs start monitor-only. | R10. Adding a plug in the INNR app needs no file edit. Safe default because a plug may power something that must not be cut off. |
 | D11 | **Web UI is built on the standard library** (`http.server` in a thread, server-rendered HTML, one small static script for live updates, no new dependency) with a **reduced version of the admin-GUI security profile** (section 17). | Single operator on a LAN. Fewer dependencies; no inline code allows a strict CSP (`script-src 'self'`), which closes gap G1 of the reference app. |
+| D12 | **The local feed is optional** (`[bridge] local_feed`, default on). Cloud-only mode: state from the cloud MQTT stream, the 60 s cloud check as safety net, commands as before; the command connection forwards the notifications it sees for 10 s after the acknowledgement (the feed is paused meanwhile). | R1.11. The permanent local TLS connection costs the bridge about 100 sessions per hour (it closes each after 25 to 35 s and a handshake takes about 6 s); if the bridge hangs because of that, the local feed can be removed without losing auto-off. Cost: the service depends on the internet for state, and pushes during the 1 to 2 s feed reconnects after a command or a broker drop are only caught by the next cloud check. |
 
 ### 1.1 Why a cloud state feed (answer to the open question)
 
@@ -191,6 +192,7 @@ Known limitation (documented, accepted): after a downtime, an ON plug with a per
 [bridge]
 host = "192.0.2.10"         # REQUIRED: the INNR bridge's LAN address; this documentation placeholder is refused
 port = 10000
+local_feed = true           # false: never connect to the bridge, state comes from the cloud only (R1.11)
 cert_sha256 = ""            # optional pin, empty = trust on first use, then pinned in state.json
 
 [cloud]

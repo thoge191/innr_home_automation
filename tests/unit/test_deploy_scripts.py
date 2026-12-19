@@ -232,3 +232,72 @@ def test_compose_restarts_always_not_unless_stopped():
     policies = re.findall(r"^\s+restart:\s*(\S+)", text, re.M)
     assert policies == ["always"], policies
     assert "unless-stopped" not in re.sub(r"#.*", "", text)        # only mentioned in the explanatory comment
+# ---------------------------------------------------------------- local-feed switch (R1.11)
+SET_LOCAL = os.path.join(DEPLOY, "set-local-feed.sh")
+CONFIG = textwrap.dedent('''\
+    [bridge]
+    host = "192.0.2.10"   # the bridge
+    port = 10000
+    [cloud]
+    state_feed = true
+    ''')
+def run_set(tmp_path, text, mode):
+    f = tmp_path / "config.toml"
+    f.write_text(text)
+    return subprocess.run(["bash", SET_LOCAL, str(f), mode], capture_output=True, text=True, timeout=30)
+@have_bash
+def test_set_local_feed_inserts_replaces_and_is_idempotent(tmp_path):
+    r = run_set(tmp_path, CONFIG, "off")
+    assert r.returncode == 0
+    assert r.stdout.splitlines()[:2] == ["[bridge]", "local_feed = false"]
+    assert r.stdout.replace("local_feed = false\n", "") == CONFIG          # nothing else changed
+    r2 = run_set(tmp_path, r.stdout, "off")
+    assert r2.stdout == r.stdout                                              # idempotent
+    r3 = run_set(tmp_path, r.stdout, "on")
+    assert "local_feed = true" in r3.stdout and "false" not in r3.stdout.split("[cloud]")[0]
+    assert r3.stdout.count("local_feed") == 1
+@have_bash
+def test_set_local_feed_keeps_comment_and_ignores_other_tables(tmp_path):
+    text = '[bridge]\nlocal_feed = true  # keep\n[other]\nlocal_feed = 1\n'
+    r = run_set(tmp_path, text, "off")
+    assert r.stdout == '[bridge]\nlocal_feed = false  # keep\n[other]\nlocal_feed = 1\n'
+@have_bash
+def test_set_local_feed_refuses_bad_input(tmp_path):
+    assert run_set(tmp_path, CONFIG, "maybe").returncode == 2
+    r = run_set(tmp_path, "[cloud]\nx = 1\n", "off")
+    assert r.returncode == 1 and "[bridge]" in r.stderr
+@have_bash
+def test_set_local_feed_output_is_a_valid_config(tmp_path):
+    from innr_autooff.config import parse_config
+    import tomllib
+    out = run_set(tmp_path, CONFIG, "off").stdout
+    assert parse_config(tomllib.loads(out), env={}).bridge_local_feed is False
+FAKE_DOCKER_RESTART = textwrap.dedent('''\
+    #!/usr/bin/env bash
+    case "$1" in
+      restart) echo "restart $2" >> "$HOME/docker-calls" ;;
+      inspect) echo healthy ;;
+      *) echo "fake docker: unexpected $1" >&2; exit 1 ;;
+    esac
+''')
+@have_bash
+@have_scripts
+def test_remote_local_feed_edits_config_keeps_backup_and_restarts(fakebin, tmp_path):
+    b, home = fakebin
+    (b / "docker").write_text(FAKE_DOCKER_RESTART)
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "config.toml").write_text(CONFIG)
+    stage = home / "innr-autooff-staging"
+    stage.mkdir()
+    shutil.copy(SET_LOCAL, stage / "set-local-feed.sh")
+    env = {"INNR_APP_DIR": str(app)}
+    b2, h2 = fakebin
+    full = {**os.environ, **env, "PATH": f"{b}:{os.environ['PATH']}", "HOME": str(home)}
+    r = subprocess.run(["bash", REMOTE, "local-feed", "off"], capture_output=True, text=True, env=full, timeout=60)
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert "local_feed = false" in (app / "config.toml").read_text()
+    assert (app / "config.toml.prev").read_text() == CONFIG
+    assert (home / "docker-calls").read_text().strip() == "restart innr-autooff"
+    bad = subprocess.run(["bash", REMOTE, "local-feed", "sideways"], capture_output=True, text=True, env=full, timeout=60)
+    assert bad.returncode != 0 and (home / "docker-calls").read_text().count("restart") == 1

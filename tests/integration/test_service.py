@@ -68,7 +68,7 @@ def make_service(tmp_path, devices, seeds, bridge_echo=True, cmd_ok=True):
     commands = []
     holder = {}
 
-    def command(params, uid, dev_id, gateway, dev_password, attr):
+    def command(params, uid, dev_id, gateway, dev_password, attr, on_event=None):
         commands.append((dev_id, gateway, dev_password, attr, params.password))
         if bridge_echo and cmd_ok:
             # the bridge reports the new state on the local feed shortly afterwards
@@ -216,3 +216,47 @@ def test_web_ui_talks_to_running_service(tmp_path, monkeypatch):
         await asyncio.wait_for(task, 5)
     asyncio.run(main())
     assert json.loads((tmp_path / "state.json").read_text())["plugs"][COFFEE]["overrides"]["delay_seconds"] == 2700.0
+class FakeCloudFeed:
+    last = None
+    def __init__(self, params, on_event, on_status, loop):
+        self.on_event, self.on_status = on_event, on_status
+        FakeCloudFeed.last = self
+    def start(self):
+        self.on_status(True)
+    def stop(self):
+        pass
+    def pause(self):
+        pass
+    def resume(self):
+        pass
+def test_cloud_only_mode_confirms_off_through_command_connection(tmp_path, monkeypatch):
+    """bridge.local_feed = false: no LocalFeed, the OFF is confirmed by the notification the
+    command connection forwards (the cloud feed is paused while it sends)."""
+    monkeypatch.setenv("INNR_HEALTH_FILE", str(tmp_path / "health"))
+    cfg = parse_config({"bridge": {"local_feed": False}, "cloud": {"state_feed": True, "reconcile_seconds": 15},
+                        "web": {"enabled": False},
+                        "plugs": [{"dev_id": COFFEE, "name": "Coffee machine", "delay_seconds": 2}]},
+                       env={"INNR_DATA_DIR": str(tmp_path)})
+    commands, holder = [], {}
+    def command(params, uid, dev_id, gateway, dev_password, attr, on_event=None):
+        commands.append((dev_id, attr))
+        assert on_event is not None
+        threading.Timer(0.3, lambda: on_event(dev_id, dict(attr), None)).start()   # from a foreign thread
+        return True
+    FakeLocal.last = None
+    def no_local(*a, **k):
+        raise AssertionError("LocalFeed must not be created")
+    svc = Service(cfg, Credentials("a@b.c", "x"), api=FakeApi([dev(COFFEE, "Coffee")]), command_fn=command,
+                  local_feed_factory=no_local, cloud_feed_factory=FakeCloudFeed)
+    async def main():
+        task = asyncio.create_task(svc.run())
+        assert await until(lambda: svc.ready and FakeCloudFeed.last is not None)
+        FakeCloudFeed.last.on_event(COFFEE, {"OnOff": 1}, None)
+        assert await until(lambda: svc.engine.plugs[COFFEE].state.value == "off", 10)
+        assert svc.engine.plugs[COFFEE].last_result == "auto-off confirmed"
+        assert len(commands) == 1 and svc.local is None
+        snap = svc.snapshot()
+        assert snap["local_enabled"] is False
+        svc.stop()
+        await asyncio.wait_for(task, 10)
+    asyncio.run(main())

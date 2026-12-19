@@ -98,7 +98,7 @@ def test_failing_cloud_retries_with_growing_gaps_then_recovers(tmp_path, monkeyp
     svc, api, commands = make_service(tmp_path, [dev(COFFEE, "Coffee")], seeds(1))
     mode = {"fail": True}
 
-    def command(params, uid, dev_id, gateway, dev_password, attr):
+    def command(params, uid, dev_id, gateway, dev_password, attr, on_event=None):
         commands.append((dev_id, gateway, dev_password, attr, params.password))
         if mode["fail"]:
             raise ConnectionError("connect to global-eu-mqtt.arnoo.com failed")

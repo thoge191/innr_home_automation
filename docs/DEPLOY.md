@@ -141,6 +141,7 @@ deploy/deploy-nas.sh deploy sha-<8>
 | Start the container if it is not running (for example after Container Manager restarted) | `deploy/deploy-nas.sh start` |
 | Find out why the container stopped (host and container metadata only, copied to `./logs/nas/diag.txt`) | `deploy/deploy-nas.sh diagnose 72` |
 | Summarise the errors in the log of ONE other container that you name (counts, normalised messages, secrets masked; copied to `./logs/nas/<name>.txt`) | `deploy/deploy-nas.sh container-log <name> 24` |
+| Turn the local bridge connection off or on (cloud-only mode, restarts the container) | `deploy/deploy-nas.sh local-feed off` / `on` |
 | Change the INNR password | `deploy/deploy-nas.sh secret` |
 | Renew the GHCR token (every 90 days) | `deploy/deploy-nas.sh login` |
 | Change the Web UI password | `ssh -t myNAS sudo /usr/local/bin/docker exec -it innr-autooff innr-autooff set-password` |
@@ -152,6 +153,16 @@ The container restarts automatically after a NAS reboot and after a Docker daemo
 Manager lists the container `innr-autooff`; do not change it there, use the scripts (they are the
 record of what is deployed). On DSM, `docker` is `/usr/local/bin/docker` (not on the ssh PATH) and
 needs `sudo`; DSM 7.2.1 ships Docker 24.0.2 and Compose v2.20.1 (checked when this was written).
+
+#### Cloud-only mode (`bridge.local_feed = false`)
+
+Use it if the bridge hangs and you suspect the permanent local connection (the bridge closes each session after about 30 s and
+the service reconnects, roughly 100 TLS handshakes per hour). With `local-feed off` the service never connects to the bridge;
+the dashboard shows the local source as `disabled`. State comes from the cloud MQTT stream and the 60 s cloud check.
+Trade-offs: it depends on the internet, and a change during the 1 to 2 s the cloud stream needs to reconnect is only seen by
+the next cloud check. The command connection stays open up to 10 s after the acknowledgement and forwards what it hears, so
+the confirmation of an OFF is not lost while the cloud stream is paused. The previous config is kept as `config.toml.prev`.
+`local-feed on` restores the default.
 
 ### B5. Reading the logs: signals and decisions
 

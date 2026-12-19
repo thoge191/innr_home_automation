@@ -12,6 +12,7 @@
 #   deploy/deploy-nas.sh status | logs
 #   deploy/deploy-nas.sh fetch-logs [hours]   copy signals.log, decisions.log, ops.log to ./logs/nas/ (one sudo prompt)
 #   deploy/deploy-nas.sh start                start the container if it is not running (after Container Manager restarted)
+#   deploy/deploy-nas.sh local-feed on|off    keep (on) or drop (off) the permanent TLS connection to the bridge; restarts the container
 #   deploy/deploy-nas.sh diagnose [hours]     metadata-only report about the Docker host to ./logs/nas/diag.txt (one sudo prompt)
 #   deploy/deploy-nas.sh container-log <name> [hours]   error summary of ONE other container you name (opt-in) to ./logs/nas/<name>.txt
 #
@@ -41,6 +42,7 @@ upload_stage() {
   "${SSH[@]}" "umask 077 && cat > $STAGE/config.example.toml" < "$ROOT/deploy/config.example.toml"
   "${SSH[@]}" "umask 077 && cat > $STAGE/nas-remote.sh" < "$ROOT/deploy/nas-remote.sh"
   "${SSH[@]}" "umask 077 && cat > $STAGE/merge-client-profile.sh" < "$ROOT/deploy/merge-client-profile.sh"
+  "${SSH[@]}" "umask 077 && cat > $STAGE/set-local-feed.sh" < "$ROOT/deploy/set-local-feed.sh"
   "${SSH[@]}" "rm -f $STAGE/client.toml"
   if [[ -f "$ROOT/deploy/client.toml" ]]; then
     "${SSH[@]}" "umask 077 && cat > $STAGE/client.toml" < "$ROOT/deploy/client.toml"
@@ -114,6 +116,13 @@ case "$CMD" in
     upload_stage
     remote start
     ;;
+  local-feed)
+    MODE="${2:-}"
+    [[ "$MODE" == on || "$MODE" == off ]] || die "usage: $0 local-feed on|off"
+    preflight
+    upload_stage
+    remote local-feed "$MODE"
+    ;;
   diagnose)
     HOURS="${2:-72}"
     [[ "$HOURS" =~ ^[0-9]{1,4}$ ]] || die "usage: $0 diagnose [hours]"
@@ -155,7 +164,7 @@ case "$CMD" in
     wc -l "$DEST"/signals.log "$DEST"/decisions.log "$DEST"/ops.log
     ;;
   *)
-    sed -n '2,20p' "$0"
+    sed -n '2,21p' "$0"
     exit 2
     ;;
 esac

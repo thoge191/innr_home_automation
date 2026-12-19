@@ -113,8 +113,16 @@ class Service:
                     await asyncio.to_thread(feed.pause)
                 cfg = await asyncio.to_thread(self.api.mqtt_config, self.house_id)
                 params = self._params(cfg)
+                loop = self.loop
+
+                def forward(d: str, attrs: dict, idx: int | None) -> None:
+                    # runs in the MQTT thread; the engine is owned by the event loop
+                    if loop is not None:
+                        loop.call_soon_threadsafe(self.on_push, "cloud", d, attrs, idx)
+
                 ok = await asyncio.to_thread(self._command_fn, params, self.api.user_id, dev,
-                                             plug.gateway_id, str(rec.get("password", "")), {"OnOff": onoff})
+                                             plug.gateway_id, str(rec.get("password", "")), {"OnOff": onoff},
+                                             on_event=forward)
                 detail = "" if ok else "no acknowledgement from the cloud"
             except Exception as e:  # network, auth, broker
                 detail = describe_error(e)
@@ -268,7 +276,7 @@ class Service:
         h = self.health
         return {
             "plugs": plugs, "version": __version__,
-            "local_connected": h.local_connected, "cloud_feed_connected": h.cloud_feed_connected,
+            "local_enabled": self.cfg.bridge_local_feed, "local_connected": h.local_connected, "cloud_feed_connected": h.cloud_feed_connected,
             "cloud_feed_enabled": self.cfg.cloud_state_feed,
             "cloud_login_ok": h.cloud_login_ok, "cloud_error": h.cloud_error,
             "reconcile_age": None if h.last_reconcile_wall is None else int(self.wall() - h.last_reconcile_wall),
@@ -308,7 +316,8 @@ class Service:
             except (NotImplementedError, RuntimeError):
                 pass
         log.info(kv("startup", version=__version__, bridge=self.cfg.bridge_host, region=self.cfg.region,
-                    restart_policy=self.cfg.restart_policy, cloud_feed=self.cfg.cloud_state_feed))
+                    restart_policy=self.cfg.restart_policy, cloud_feed=self.cfg.cloud_state_feed,
+                    local_feed=self.cfg.bridge_local_feed))
         web = web_start(self) if web_start else None
         # R3.2: read the cloud state before acting; retry until the cloud answers
         backoff = 5.0
@@ -321,13 +330,16 @@ class Service:
         if self._stop.is_set():
             return
         loop = self.loop
-        self.local = (self._local_factory or LocalFeed)(
-            self.cfg.bridge_host, self.cfg.bridge_port,
-            lambda d, a, i: self.on_push("local", d, a, i), self._local_status,
-            pin_sha256=self.pin, on_new_pin=self._new_pin)
-        tasks = [asyncio.create_task(self.local.run(), name="local-feed"),
-                 asyncio.create_task(self._reconcile_loop(), name="reconcile"),
+        tasks = [asyncio.create_task(self._reconcile_loop(), name="reconcile"),
                  asyncio.create_task(self._tick_loop(), name="tick")]
+        if self.cfg.bridge_local_feed:
+            self.local = (self._local_factory or LocalFeed)(
+                self.cfg.bridge_host, self.cfg.bridge_port,
+                lambda d, a, i: self.on_push("local", d, a, i), self._local_status,
+                pin_sha256=self.pin, on_new_pin=self._new_pin)
+            tasks.insert(0, asyncio.create_task(self.local.run(), name="local-feed"))
+        else:
+            log.info(kv("local_feed_disabled", note="no connection to the bridge is opened; state comes from the cloud"))
         if self.cfg.cloud_state_feed:
             self.cloud_feed = (self._cloud_factory or CloudFeed)(
                 self._cloud_params, lambda d, a, i: self.on_push("cloud", d, a, i), self._cloud_status, loop)

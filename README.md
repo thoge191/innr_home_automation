@@ -37,7 +37,8 @@ them off after a configurable time.
 
 State comes from the bridge's local notification port (about 200 ms latency, read-only) with the cloud MQTT stream as a
 second source and a 60 s cloud check as a safety net. Commands go through the INNR cloud, because the bridge ignores
-local commands (verified during the investigation).
+local commands (verified during the investigation). With `bridge.local_feed = false` the service opens no connection to
+the bridge at all.
 
 ## Requirements
 
@@ -69,6 +70,7 @@ For the NAS: `deploy/build-push.sh --push` (publishes to **your own** private pa
 | Key | Meaning |
 |---|---|
 | `bridge.host` | **Required.** LAN address of the INNR bridge. The placeholder from the example is refused at startup. |
+| `bridge.local_feed` | `true` (default) keeps a TLS connection to the bridge for instant state. `false`: never connect to the bridge; state comes from the cloud only (see `docs/DEPLOY.md`, cloud-only mode). |
 | `bridge.cert_sha256` | Optional pin of the bridge certificate (otherwise trust on first use, then pinned). |
 | `cloud.region`, `cloud.state_feed`, `cloud.reconcile_seconds` | `eu` or `us`; cloud MQTT as second state source; check interval. |
 | `[cloud.client]` | **Required.** How the service presents itself to the INNR cloud. No values are shipped; see [docs/CLOUD_CLIENT.md](docs/CLOUD_CLIENT.md). |

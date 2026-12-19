@@ -62,6 +62,7 @@ class Config:
     bridge_host: str = ""  # must be set: the LAN address of the INNR bridge
     bridge_port: int = 10000
     bridge_cert_sha256: str = ""
+    bridge_local_feed: bool = True  # False: never connect to the bridge (R1.11)
     region: str = "eu"
     cloud_state_feed: bool = True
     reconcile_seconds: float = 60.0
@@ -128,6 +129,7 @@ def parse_config(data: dict, env: dict[str, str] | None = None) -> Config:
     b = data.get("bridge", {})
     c.bridge_host = _get(b, "host", str, c.bridge_host).strip()
     c.bridge_port = _get(b, "port", int, c.bridge_port)
+    c.bridge_local_feed = _get(b, "local_feed", bool, True)
     c.bridge_cert_sha256 = _get(b, "cert_sha256", str, "").replace(":", "").lower()
     if c.bridge_cert_sha256 and not re.fullmatch(r"[0-9a-f]{64}", c.bridge_cert_sha256):
         raise ConfigError("bridge.cert_sha256 must be 64 hex characters")
@@ -138,6 +140,9 @@ def parse_config(data: dict, env: dict[str, str] | None = None) -> Config:
         raise ConfigError("cloud.region must be 'eu' or 'us'")
     c.cloud_state_feed = _get(cl, "state_feed", bool, c.cloud_state_feed)
     c.client = _parse_client(cl.get("client"))
+    if not c.bridge_local_feed and not c.cloud_state_feed:
+        raise ConfigError("bridge.local_feed and cloud.state_feed are both off: at least one push source is required "
+                          "(without one, timers would depend on the 60 s cloud check alone)")
     c.reconcile_seconds = _get(cl, "reconcile_seconds", float, c.reconcile_seconds)
     if not 15 <= c.reconcile_seconds <= 3600:
         raise ConfigError("cloud.reconcile_seconds must be between 15 and 3600")

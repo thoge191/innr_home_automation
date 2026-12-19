@@ -125,12 +125,17 @@ def test_config_defaults_and_seeds():
     {"bridge": {"port": "10000"}},
     {"bridge": {"cert_sha256": "abc"}},
     {"defaults": {"auto_off_enabled": "true"}},
+    {"bridge": {"local_feed": "no"}},
+    {"bridge": {"local_feed": False}, "cloud": {"state_feed": False}},
 ])
 def test_config_rejects_invalid(data):
     with pytest.raises(ConfigError):
         parse_config(data, env={})
 
 
+def test_config_local_feed_switch():
+    assert parse_config({}, env={}).bridge_local_feed is True
+    assert parse_config({"bridge": {"local_feed": False}}, env={}).bridge_local_feed is False
 def test_credentials_from_file(tmp_path):
     f = tmp_path / "pw"
     f.write_text("hunter2-secret\n")

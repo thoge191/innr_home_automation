@@ -443,3 +443,50 @@ def test_cloud_feed_delivers_events_reconnects_and_pauses():
 
     asyncio.run(main())
     assert FeedClient.max_live == 1  # never two connections with the same client id
+# ---------------------------------------------------------------- command connection forwards events (cloud-only mode)
+def _notif(dev, onoff):
+    return FakeMsg(f"iot/v1/cb/{GW}/device/setDevAttrNotif", json.dumps(
+        {"method": "setDevAttrNotif", "payload": {"devId": dev, "attr": {"OnOff": onoff}}}))
+class LateClient(FakeClient):
+    """Answers with a response at once; the notifications arrive later from a timer."""
+    def __init__(self, params, msgs=(), delay=0.2):
+        super().__init__(params, answer="resp")
+        self.msgs, self.delay = list(msgs), delay
+    def publish(self, topic, payload, qos):
+        super().publish(topic, payload, qos)
+        if topic.endswith("/device/setDevAttrReq"):
+            import threading
+            for i, m in enumerate(self.msgs):
+                threading.Timer(self.delay * (i + 1), lambda m=m: self.on_message(self, None, m)).start()
+def test_command_forwards_notifications_and_returns_at_matching_one():
+    import time
+    got = []
+    t0 = time.monotonic()
+    ok = send_command_blocking(params(), "u" * 32, P1, GW, "pw", {"OnOff": 0}, wait=1, linger=3,
+                               on_event=lambda d, a, i: got.append((d, a.get("OnOff"))),
+                               client_factory=lambda p: LateClient(p, [_notif("OTHERPLUG0000000000000000000000000000", 1), _notif(P1, 0)]))
+    assert ok is True
+    assert got == [("OTHERPLUG0000000000000000000000000000", 1), (P1, 0)]
+    assert time.monotonic() - t0 < 2.5          # did not wait the whole linger
+def test_command_lingers_only_up_to_limit_without_matching_notification():
+    import time
+    t0 = time.monotonic()
+    ok = send_command_blocking(params(), "u" * 32, P1, GW, "pw", {"OnOff": 0}, wait=1, linger=0.6,
+                               on_event=lambda *a: None, client_factory=lambda p: LateClient(p, []))
+    assert ok is True and 0.5 < time.monotonic() - t0 < 2.5
+def test_command_without_callback_does_not_linger():
+    import time
+    t0 = time.monotonic()
+    assert send_command_blocking(params(), "u" * 32, P1, GW, "pw", {"OnOff": 0}, wait=1, linger=5,
+                                 client_factory=lambda p: LateClient(p, [])) is True
+    assert time.monotonic() - t0 < 2.5
+def test_command_no_ack_does_not_linger_and_callback_errors_are_ignored():
+    import time
+    def boom(*a):
+        raise RuntimeError("x")
+    t0 = time.monotonic()
+    assert send_command_blocking(params(), "u" * 32, P1, GW, "pw", {"OnOff": 0}, wait=0.2, linger=5,
+                                 on_event=boom, client_factory=lambda p: FakeClient(p, "none")) is False
+    assert time.monotonic() - t0 < 3
+    assert send_command_blocking(params(), "u" * 32, P1, GW, "pw", {"OnOff": 0}, wait=1, linger=2,
+                                 on_event=boom, client_factory=lambda p: LateClient(p, [_notif(P1, 0)])) is True

@@ -4,6 +4,7 @@
 [bridge]
 host = "192.0.2.10"        # REQUIRED: LAN address of your INNR bridge. This placeholder is refused at startup.
 port = 10000
+local_feed = true         # false: never connect to the bridge, state comes from the INNR cloud only (see docs/DEPLOY.md)
 cert_sha256 = ""           # optional: pin the bridge certificate (64 hex characters)
 
 [cloud]

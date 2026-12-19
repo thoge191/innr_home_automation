@@ -71,6 +71,13 @@ Evidence (NAS journal, local time): 07:29 to 07:31 the Docker daemon's calls to 
 - [~] Reduce the trigger on the NAS: the antivirus scan (31 h, 455 MB on a 2 GB machine) is switched off by the owner for now; watch whether the morning stops stop
 - Optional, owner decision: `"live-restore": true` in the Container Manager daemon config keeps containers running through daemon crashes (system configuration; DSM updates may overwrite it)
 
+## M11 Suspected bridge hangs (2026-12-19)
+Evidence so far: the bridge needed power resets; on 19 Dec 22:19 it answered pings (slow, peak 590 ms) and accepted TLS, but sent no data for 20 s where a healthy bridge sends a frame at once and one every ~15 s (the same silence was logged as `local_feed_idle` on 13 Nov). The service held a permanent local connection: the bridge closes each session after 25 to 35 s and the service reconnects, about 100 TLS handshakes per hour. Whether this causes the hangs is open; it is the only local client we know of.
+- [x] Switch to run without any connection to the bridge: `[bridge] local_feed = false` (R1.11, D12); `deploy-nas.sh local-feed on|off`
+- [x] The command connection lingers after the acknowledgement and forwards notifications, so OFF confirmations work without the local feed
+- [ ] Deploy and switch the NAS to cloud-only; observe for one to two weeks whether the bridge still hangs (owner)
+- [ ] Session logging for the local feed (duration, frames, close reason, failed attempts) if the feed is switched back on
+
 ## M9 Public release preparation
 - [x] GPL-3.0-only: license headers, `NOTICE`, `SECURITY.md`, package metadata
 - [x] Image owner is configuration (`GHCR_OWNER`), not code

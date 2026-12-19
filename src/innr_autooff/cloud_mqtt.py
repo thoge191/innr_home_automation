@@ -81,11 +81,22 @@ def set_attr_msg(uid: str, dev: str, gateway: str, dev_password: str, attr: dict
     })
 
 
+COMMAND_LINGER = 10.0  # seconds to keep listening after the cloud's acknowledgement (R1.11)
+
+
 def send_command_blocking(p: MqttParams, uid: str, dev: str, gateway: str, dev_password: str,
-                          attr: dict, wait: float = 10.0, client_factory=make_client) -> bool:
+                          attr: dict, wait: float = 10.0, client_factory=make_client,
+                          on_event: Callable[[str, dict, int | None], None] | None = None,
+                          linger: float = COMMAND_LINGER) -> bool:
     """Publish one setDevAttrReq; True when the cloud answers with setDevAttrResp or the
-    matching notification. (Final confirmation is the engine's job, R2.6.)"""
-    connected, done = threading.Event(), threading.Event()
+    matching notification. (Final confirmation is the engine's job, R2.6.)
+
+    The cloud feed uses the same MQTT client id and is paused while a command is sent, so this
+    connection is the only one that hears the plug's reaction. After the acknowledgement it keeps
+    listening (until the matching notification, at most `linger` seconds) and hands EVERY
+    notification it receives to `on_event(dev, attrs, idx)`, so the confirmation of an OFF
+    command and the changes of other plugs are not lost. An exception in the callback is ignored."""
+    connected, done, matched = threading.Event(), threading.Event(), threading.Event()
     errors: list[str] = []
 
     def on_connect(c, userdata, flags, rc, props=None):
@@ -101,8 +112,14 @@ def send_command_blocking(p: MqttParams, uid: str, dev: str, gateway: str, dev_p
         if m.get("method") == "setDevAttrResp":
             done.set()
         ev = decode_notification(msg.payload)
+        if ev and on_event is not None:
+            try:
+                on_event(ev.dev, ev.attrs, ev.idx)
+            except Exception:
+                pass
         if ev and ev.dev == dev and all(str(ev.attrs.get(k)) == str(v) for k, v in attr.items()):
             done.set()
+            matched.set()
 
     c = client_factory(p)
     c.on_connect, c.on_message = on_connect, on_message
@@ -118,6 +135,8 @@ def send_command_blocking(p: MqttParams, uid: str, dev: str, gateway: str, dev_p
         c.publish(f"iot/v1/c/{gateway}/device/setDevAttrReq",
                   set_attr_msg(uid, dev, gateway, dev_password, attr), qos=1)
         ok = done.wait(wait)
+        if ok and on_event is not None and linger > 0 and not matched.is_set():
+            matched.wait(linger)
         c.publish(f"iot/v1/cb/{uid}/user/disconnect", user_msg(uid, "disconnect"), qos=1)
         return ok
     finally:
